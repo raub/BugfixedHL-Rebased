@@ -58,6 +58,8 @@ int s_iListenPort = 0; // port the listener was last started (or failed to start
 bool s_bTakeover = false; // a control channel is open: local input is replaced
 bool s_bHandsOff = true; // no control in effect (none received yet, or timed out)
 Vector s_vecViewAngles; // view angles before local input touched them in this frame
+float s_flGlideFromPitch = 0; // where the view was when the glide to the current target began
+float s_flGlideFromYaw = 0;
 
 std::uint32_t NowMs()
 {
@@ -250,14 +252,27 @@ void ir_consumer::CreateMove(struct usercmd_s *cmd, int active)
 			ConPrintf("ir-control: no control for %d ms, hands-off\n", (int)hl::kControlTimeoutMs);
 	}
 
-	// View (ir-control §6.1): set once when a control arrives, then left alone, so that angles
-	// set by the server (respawn, teleport) stay. Whatever the mouse and the keyboard did to the
-	// view in this frame is undone.
+	// View (ir-control §6.1): glides from where it was when a control arrived to the control's
+	// target, then is left alone, so that angles set by the server (respawn, teleport) stay.
+	// Whatever the mouse and the keyboard did to the view in this frame is undone.
 	Vector angles = s_vecViewAngles;
+	if (control.glideStart)
+	{
+		s_flGlideFromPitch = angles[0];
+		s_flGlideFromYaw = angles[1];
+	}
 	if (control.setView)
 	{
-		angles[0] = clamp(-AngleDegrees(control.viewPitch), -89.0f, 89.0f);
-		angles[1] = AngleDegrees(control.viewYaw);
+		const float pitch = clamp(-AngleDegrees(control.viewPitch), -89.0f, 89.0f);
+		const float yaw = AngleDegrees(control.viewYaw);
+		// The shorter way round.
+		float turn = fmodf(yaw - s_flGlideFromYaw, 360.0f);
+		if (turn > 180.0f)
+			turn -= 360.0f;
+		else if (turn < -180.0f)
+			turn += 360.0f;
+		angles[0] = s_flGlideFromPitch + (pitch - s_flGlideFromPitch) * control.glide;
+		angles[1] = control.glide >= 1.0f ? yaw : s_flGlideFromYaw + turn * control.glide;
 		angles[2] = 0;
 	}
 	gEngfuncs.SetViewAngles((float *)angles);

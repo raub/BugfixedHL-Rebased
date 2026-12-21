@@ -19,6 +19,7 @@
 // All rules (what is reported, boxes, identities, sound lifetime, weapon selection, sampling)
 // are ir-bot's hl/common, the same code hl-cl-producer and hl-dem-producer run.
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -133,6 +134,7 @@ struct Player
 	int number = 0; // fake players: 1, 2, ...: the name, and the control session without ingress
 	std::uint16_t session = 0; // the IR Control session that moves it
 	bool handsOff = true;
+	float glideFromPitch = 0, glideFromYaw = 0; // the view when the glide to the target began
 	float forwardMove = 0, sideMove = 0; // the movement applied in the last server frame
 	std::unique_ptr<Producer> producer;
 };
@@ -1042,10 +1044,23 @@ void Move(Player &one, float seconds)
 	{
 		const hl::ControlCommand control = channel->command(NowMs());
 		one.handsOff = control.handsOff;
+		// The view glides from where it was to the control's target (§6.1).
+		if (control.glideStart)
+		{
+			one.glideFromPitch = angles.x;
+			one.glideFromYaw = angles.y;
+		}
 		if (control.setView)
 		{
-			angles.x = clamp(-AngleDegrees(control.viewPitch), -89.0f, 89.0f);
-			angles.y = AngleDegrees(control.viewYaw);
+			const float pitch = clamp(-AngleDegrees(control.viewPitch), -89.0f, 89.0f);
+			const float yaw = AngleDegrees(control.viewYaw);
+			float turn = fmodf(yaw - one.glideFromYaw, 360.0f);
+			if (turn > 180.0f)
+				turn -= 360.0f;
+			else if (turn < -180.0f)
+				turn += 360.0f;
+			angles.x = one.glideFromPitch + (pitch - one.glideFromPitch) * control.glide;
+			angles.y = control.glide >= 1.0f ? yaw : one.glideFromYaw + turn * control.glide;
 			angles.z = 0;
 		}
 		const float maxSpeed = MaxSpeed(edict);
