@@ -56,6 +56,14 @@ hl::ControlServer s_Server;
 int s_iSession = -1; // session served now, -1 = none
 int s_iListenPort = 0; // port the listener was last started (or failed to start) on
 bool s_bTakeover = false; // a control channel is open: local input is replaced
+std::uint32_t s_uLastCommandMs = 0; // when the command before was made (PreCreateMove)
+
+// The time a control read now is taken to have arrived at: the last command, for its glide to
+// count from there (see PreCreateMove); now, when there was none lately.
+std::uint32_t ArrivedMs(std::uint32_t now)
+{
+	return s_uLastCommandMs != 0 && now - s_uLastCommandMs < hl::kViewGlideMaxMs ? s_uLastCommandMs : now;
+}
 bool s_bHandsOff = true; // no control in effect (none received yet, or timed out)
 Vector s_vecViewAngles; // view angles before local input touched them in this frame
 float s_flGlideFromPitch = 0; // where the view was when the glide to the current target began
@@ -207,7 +215,7 @@ void ir_consumer::Frame()
 		}
 	}
 
-	s_Server.poll(NowMs());
+	s_Server.poll(ArrivedMs(NowMs())); // a control read after the command arrived since it
 
 	const bool takeover = s_iSession >= 0 && s_Server.channel(static_cast<std::uint16_t>(s_iSession)) != nullptr;
 	if (takeover != s_bTakeover)
@@ -230,7 +238,14 @@ void ir_consumer::PreCreateMove(int active)
 	// command is made, not only in Frame(), which comes after it: else a control waits a whole
 	// game frame more. At 100 frames a second that is unseen; with the window in the
 	// background the game runs slower, and the control showed a sample later (2026-10-18).
-	s_Server.poll(NowMs());
+	// A control read here arrived some time since the command before: its glide (ir-control
+	// §6.1) counts from that command, so this command already goes its share of the way.
+	// Counted from now, the first command of every glide stood still; with the window in the
+	// background the game makes about 32 commands a second, nearly every one the first of a
+	// glide, and the view froze, then jumped (2026-12-23).
+	const std::uint32_t now = NowMs();
+	s_Server.poll(ArrivedMs(now));
+	s_uLastCommandMs = now;
 	if (active && s_bTakeover)
 		gEngfuncs.GetViewAngles((float *)s_vecViewAngles);
 }
